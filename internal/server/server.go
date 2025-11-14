@@ -1,153 +1,164 @@
 package server
 
 import (
-	"encoding/json"
+	"context"
+	"fmt"
 	"net/http"
-	"os"
-	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
-	"gopkg.in/yaml.v3"
+	"github.com/muratmirgun/socketeer/internal/config"
 )
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+// Server represents the documentation server
+type Server struct {
+	router              *gin.Engine
+	httpServer          *http.Server
+	config              *config.Config
+	specHandler         *SpecHandler
+	playgroundHandler   *PlaygroundHandler
+	wsPlaygroundHandler *WSPlaygroundHandler
+	staticHandler       http.Handler
 }
 
-// Global chat room state (in-memory, not production safe)
-var chatClients = struct {
-	sync.Mutex
-	clients map[*websocket.Conn]string // conn -> name
-}{clients: make(map[*websocket.Conn]string)}
-
-// Broadcast message to all connected chat clients
-func broadcastChat(msg interface{}, exclude *websocket.Conn) {
-	chatClients.Lock()
-	defer chatClients.Unlock()
-	for c := range chatClients.clients {
-		if c != exclude {
-			b, _ := json.Marshal(msg)
-			c.WriteMessage(websocket.TextMessage, b)
-		}
+// New creates a new Server instance
+func New(cfg *config.Config) *Server {
+	return &Server{
+		config:              cfg,
+		specHandler:         NewSpecHandler(cfg),
+		playgroundHandler:   NewPlaygroundHandler(),
+		wsPlaygroundHandler: NewWSPlaygroundHandler(),
 	}
 }
 
-// wsChatHandler: gelişmiş chat odası
-func wsChatHandler(c *gin.Context) {
-	name := c.Query("name")
-	if name == "" {
-		c.String(400, "name query param required")
-		return
-	}
-	ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		return
-	}
-	defer ws.Close()
-	// Register client
-	chatClients.Lock()
-	chatClients.clients[ws] = name
-	chatClients.Unlock()
-	// Diğer clientlara joined mesajı
-	broadcastChat(map[string]string{"user": "system", "text": name + " joined the chat"}, ws)
-	// Okuma döngüsü
-	for {
-		_, msg, err := ws.ReadMessage()
-		if err != nil {
-			break
-		}
-		// Mesajı parse et
-		var m map[string]interface{}
-		if err := json.Unmarshal(msg, &m); err == nil {
-			text, _ := m["text"].(string)
-			if text != "" {
-				// Tüm clientlara ilet
-				broadcastChat(map[string]string{"user": name, "text": text}, nil)
-			}
-		}
-	}
-	// Bağlantı kopunca unregister ve left mesajı
-	chatClients.Lock()
-	delete(chatClients.clients, ws)
-	chatClients.Unlock()
-	broadcastChat(map[string]string{"user": "system", "text": name + " left the chat"}, ws)
+// Start starts the HTTP server
+func Start(ctx context.Context, cfg *config.Config) error {
+	srv := New(cfg)
+	return srv.Start(ctx)
 }
 
-// StartServer starts the HTTP server for docs, frontend, and WebSocket test endpoints.
-func StartServer() {
-	r := gin.Default()
+// Start starts the server with the given context
+func (s *Server) Start(ctx context.Context) error {
+	// Setup router
+	s.setupRouter()
 
-	// Serve the API docs as JSON
-	r.GET("/api/docs", func(c *gin.Context) {
-		data, err := os.ReadFile("./public/wsapi.yaml")
-		if err != nil {
-			c.JSON(500, gin.H{"error": "Spec not found"})
-			return
+	// Create HTTP server
+	addr := fmt.Sprintf("%s:%d", s.config.Server.Host, s.config.Server.Port)
+	s.httpServer = &http.Server{
+		Addr:         addr,
+		Handler:      s.router,
+		ReadTimeout:  s.config.Server.ReadTimeout,
+		WriteTimeout: s.config.Server.WriteTimeout,
+	}
+
+	// Start server in goroutine
+	errChan := make(chan error, 1)
+	go func() {
+		var err error
+		if s.config.Server.TLS != nil && s.config.Server.TLS.Enabled {
+			err = s.httpServer.ListenAndServeTLS(
+				s.config.Server.TLS.CertFile,
+				s.config.Server.TLS.KeyFile,
+			)
+		} else {
+			err = s.httpServer.ListenAndServe()
 		}
-		var spec interface{}
-		if err := yaml.Unmarshal(data, &spec); err != nil {
-			c.JSON(500, gin.H{"error": "Invalid YAML"})
-			return
+
+		if err != nil && err != http.ErrServerClosed {
+			errChan <- err
 		}
-		c.JSON(200, spec)
+	}()
+
+	// Wait for context cancellation or error
+	select {
+	case <-ctx.Done():
+		return s.Stop(context.Background())
+	case err := <-errChan:
+		return fmt.Errorf("server error: %w", err)
+	}
+}
+
+// Stop gracefully stops the server
+func (s *Server) Stop(ctx context.Context) error {
+	if s.httpServer == nil {
+		return nil
+	}
+
+	// Create shutdown context with timeout if not provided
+	shutdownCtx := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		shutdownCtx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+
+	return s.httpServer.Shutdown(shutdownCtx)
+}
+
+// setupRouter configures the Gin router with all routes and middleware
+func (s *Server) setupRouter() {
+	// Create router
+	s.router = gin.New()
+
+	// Add recovery middleware
+	s.router.Use(gin.Recovery())
+
+	// Add logger middleware in debug mode
+	if gin.Mode() != gin.ReleaseMode {
+		s.router.Use(gin.Logger())
+	}
+
+	// Add CORS middleware if enabled
+	if s.config.Server.EnableCORS {
+		s.router.Use(s.corsMiddleware())
+	}
+
+	// Add compression middleware
+	s.router.Use(s.compressionMiddleware())
+
+	// Setup routes
+	s.setupRoutes()
+}
+
+// setupRoutes configures all server routes
+func (s *Server) setupRoutes() {
+	// Health check endpoint
+	s.router.GET("/health", s.handleHealth)
+
+	// API routes
+	api := s.router.Group("/api")
+	{
+		// Spec endpoints
+		api.GET("/spec", s.specHandler.HandleCombinedSpec)
+		api.GET("/spec/openapi", s.specHandler.HandleOpenAPISpec)
+		api.GET("/spec/websocket", s.specHandler.HandleWSSpec)
+
+		// Playground endpoints (if enabled)
+		if s.config.Server.EnablePlayground {
+			// REST playground
+			api.POST("/playground/rest", s.playgroundHandler.HandleRESTRequest)
+			api.GET("/playground/history", s.playgroundHandler.HandleGetHistory)
+			api.GET("/playground/history/:id", s.playgroundHandler.HandleGetHistoryEntry)
+			api.DELETE("/playground/history", s.playgroundHandler.HandleClearHistory)
+
+			// WebSocket playground
+			api.GET("/playground/ws", s.wsPlaygroundHandler.HandleWSProxy)
+			api.GET("/playground/ws/connections", s.wsPlaygroundHandler.HandleGetConnections)
+			api.GET("/playground/ws/connections/:id", s.wsPlaygroundHandler.HandleGetConnection)
+			api.DELETE("/playground/ws/connections/:id", s.wsPlaygroundHandler.HandleCloseConnection)
+		}
+	}
+
+	// Static file serving
+	if s.config.Server.StaticDir != "" {
+		s.setupStaticRoutes()
+	}
+}
+
+// handleHealth handles health check requests
+func (s *Server) handleHealth(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"status": "ok",
+		"time":   time.Now().Format(time.RFC3339),
 	})
-
-	// WebSocket test endpoints for playground
-	r.GET("/ws/chat", wsChatHandler)
-	r.GET("/ws/notify", wsEchoHandler)
-	r.GET("/ws/ping", wsPingPongHandler)
-
-	// Serve static frontend
-	r.Static("/static", "./public")
-	r.GET("/", func(c *gin.Context) {
-		c.File("./public/index.html")
-	})
-
-	r.Run(":8080")
-}
-
-// wsEchoHandler is a simple echo WebSocket handler for playground testing.
-func wsEchoHandler(c *gin.Context) {
-	ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		return
-	}
-	defer ws.Close()
-	for {
-		mt, msg, err := ws.ReadMessage()
-		if err != nil {
-			break
-		}
-		// Echo back the received message
-		ws.WriteMessage(mt, msg)
-	}
-}
-
-// wsPingPongHandler handles ping-pong logic for playground demo.
-func wsPingPongHandler(c *gin.Context) {
-	ws, err := upgrader.Upgrade(c.Writer, c.Request, nil)
-	if err != nil {
-		return
-	}
-
-	defer ws.Close()
-	for {
-		_, msg, err := ws.ReadMessage()
-		if err != nil {
-			break
-		}
-		// Try to parse as JSON
-		var m map[string]interface{}
-		if err := yaml.Unmarshal(msg, &m); err == nil {
-			if t, ok := m["type"]; ok && t == "ping" {
-				m["type"] = "pong"
-				pong, _ := yaml.Marshal(m)
-				ws.WriteMessage(websocket.TextMessage, pong)
-				continue
-			}
-		}
-		// Default: echo
-		ws.WriteMessage(websocket.TextMessage, msg)
-	}
 }

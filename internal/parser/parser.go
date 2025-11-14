@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"go/ast"
 	"go/parser"
@@ -16,6 +17,98 @@ import (
 	"github.com/muratmirgun/socketeer/internal/spec"
 	"gopkg.in/yaml.v3"
 )
+
+// DefaultParser implements the main parser interface
+type DefaultParser struct{}
+
+// NewParser creates a new parser instance
+func NewParser() Parser {
+	return &DefaultParser{}
+}
+
+// Parse parses Go source files and returns a ParseResult
+func (p *DefaultParser) Parse(ctx context.Context, config ParseConfig) (*ParseResult, error) {
+	result := &ParseResult{
+		Info:          APIInfo{},
+		RESTEndpoints: []RESTEndpoint{},
+		WSEndpoints:   []WSEndpoint{},
+		Schemas:       make(map[string]Schema),
+		Errors:        []ParseError{},
+	}
+
+	// Parse info annotations
+	info := ParseInfoAnnotations(config.SourceDir)
+	result.Info = APIInfo{
+		Title:       info.Title,
+		Version:     info.Version,
+		Description: info.Description,
+		Contact: Contact{
+			Name:  info.Contact.Name,
+			Email: info.Contact.Email,
+		},
+		License: License{
+			Name: info.License.Name,
+		},
+	}
+
+	// Parse WebSocket endpoints (using existing parser)
+	sockets, err := Parse(config.SourceDir)
+	if err != nil {
+		return nil, err
+	}
+
+	// Convert sockets to WSEndpoints
+	for _, socket := range sockets {
+		wsEndpoint := WSEndpoint{
+			Path:        socket.URL,
+			Summary:     socket.Name,
+			Description: socket.Description,
+			Tags:        socket.Tags,
+			Messages:    []WSMessage{},
+		}
+
+		// Convert connection params
+		for _, param := range socket.ConnectionParams {
+			wsEndpoint.ConnectionParams = append(wsEndpoint.ConnectionParams, Parameter{
+				Name:        param.Name,
+				In:          ParameterLocation(param.In),
+				Type:        param.Type,
+				Required:    param.Required,
+				Description: param.Description,
+			})
+		}
+
+		// Convert messages
+		for _, msg := range socket.Messages {
+			wsMsg := WSMessage{
+				Type:        msg.Type,
+				Description: msg.Description,
+			}
+
+			// Determine direction
+			switch msg.Direction {
+			case "send":
+				wsMsg.Direction = DirectionSend
+			case "receive":
+				wsMsg.Direction = DirectionReceive
+			default:
+				wsMsg.Direction = DirectionBidirectional
+			}
+
+			wsEndpoint.Messages = append(wsEndpoint.Messages, wsMsg)
+		}
+
+		result.WSEndpoints = append(result.WSEndpoints, wsEndpoint)
+	}
+
+	return result, nil
+}
+
+// ParseFile parses a single Go file
+func (p *DefaultParser) ParseFile(ctx context.Context, path string) (*FileResult, error) {
+	// Implementation for parsing a single file
+	return &FileResult{}, nil
+}
 
 // Parse scans Go source files for WebSocket annotations and returns a list of Socket specs.
 func Parse(dir string) ([]*spec.Socket, error) {

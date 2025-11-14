@@ -1,49 +1,50 @@
-{
-  "run": {
-    # timeout for analysis, e.g. 30s, 5m, default is 1m
-    "deadline": "3m",
-  },
-  "fast": false,
-  "linters": {
-    "enable": [
-      "deadcode",
-      "errcheck",
-      "gas",
-      "gocritic",
-      "gofmt",
-      "goimports",
-      "revive",
-      "govet",
-      "gosimple",
-      "ineffassign",
-      "megacheck",
-      "misspell",
-      "nakedret",
-      "staticcheck",
-      "structcheck",
-      "typecheck",
-      "unconvert",
-      "unused",
-      "varcheck",
-    ],
-  },
-  "disable": [
-    "depguard",
-    "dupl",
-    "gocyclo",
-    "interfacer",
-    "lll",
-    "maligned",
-    "prealloc",
-  ],
-  "linters-settings": {
-    "gocritic": {
-      "enabled-tags": [
-        "style",
-        "diagnostic",
-        "performance",
-        "experimental",
-      ],
-    },
-  },
-}
+run:
+  timeout: 5m
+  tests: true
+  skip-dirs:
+    - vendor
+    - examples
+
+linters:
+  enable:
+    - errcheck
+    - gocritic
+    - gofmt
+    - goimports
+    - revive
+    - govet
+    - gosimple
+    - ineffassign
+    - misspell
+    - staticcheck
+    - typecheck
+    - unconvert
+    - unused
+  disable:
+    - depguard
+    - dupl
+    - gocyclo
+    - lll
+
+linters-settings:
+  gocritic:
+    enabled-tags:
+      - style
+      - diagnostic
+      - performance
+    disabled-checks:
+      - commentFormatting
+  revive:
+    rules:
+      - name: exported
+        disabled: false
+      - name: package-comments
+        disabled: true
+  errcheck:
+    check-type-assertions: true
+    check-blank: false
+
+issues:
+  exclude-use-default: false
+  max-issues-per-linter: 0
+  max-same-issues: 0

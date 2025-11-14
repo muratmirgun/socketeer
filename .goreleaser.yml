@@ -1,9 +1,16 @@
+version: 2
+
 before:
   hooks:
     - go mod tidy
+    - go mod download
+    - go generate ./...
 
 builds:
-  - env:
+  - id: socketeer
+    main: ./main.go
+    binary: socketeer
+    env:
       - CGO_ENABLED=0
     goos:
       - linux
@@ -12,40 +19,157 @@ builds:
     goarch:
       - amd64
       - arm64
-    binary: socketeer
+      - arm
+    goarm:
+      - "7"
     ldflags:
-      - -s -w -X github.com/muratmirgun/socketeer/internal/version.Version={{.Version}} -X github.com/muratmirgun/socketeer/internal/version.Commit={{.Commit}} -X github.com/muratmirgun/socketeer/internal/version.Date={{.Date}}
+      - -s -w
+      - -X github.com/muratmirgun/socketeer/internal/version.Version={{.Version}}
+      - -X github.com/muratmirgun/socketeer/internal/version.Commit={{.Commit}}
+      - -X github.com/muratmirgun/socketeer/internal/version.Date={{.Date}}
+      - -X github.com/muratmirgun/socketeer/internal/version.BuildBy=goreleaser
     ignore:
       - goos: windows
         goarch: arm64
+      - goos: windows
+        goarch: arm
+      - goos: darwin
+        goarch: arm
 
 archives:
-  - format: tar.gz
+  - id: socketeer-archive
+    format: tar.gz
     name_template: >-
       {{ .ProjectName }}_
+      {{- .Version }}_
       {{- title .Os }}_
       {{- if eq .Arch "amd64" }}x86_64
       {{- else if eq .Arch "386" }}i386
       {{- else }}{{ .Arch }}{{ end }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
     format_overrides:
       - goos: windows
         format: zip
     files:
       - README.md
       - LICENSE
+      - docs/**/*
+      - examples/**/*
 
 checksum:
   name_template: 'checksums.txt'
+  algorithm: sha256
 
 snapshot:
   name_template: "{{ incpatch .Version }}-next"
 
 changelog:
   sort: asc
+  use: github
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: 'Bug Fixes'
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: 'Performance Improvements'
+      regexp: '^.*?perf(\([[:word:]]+\))??!?:.+$'
+      order: 2
+    - title: 'Documentation'
+      regexp: '^.*?docs(\([[:word:]]+\))??!?:.+$'
+      order: 3
+    - title: Others
+      order: 999
   filters:
     exclude:
-      - '^docs:'
       - '^test:'
       - '^ci:'
+      - '^chore:'
+      - '^style:'
       - Merge pull request
-      - Merge branch 
+      - Merge branch
+
+release:
+  github:
+    owner: muratmirgun
+    name: socketeer
+  draft: false
+  prerelease: auto
+  mode: replace
+  header: |
+    ## Socketeer {{ .Tag }} Release
+    
+    Welcome to this new release of Socketeer!
+  footer: |
+    ## Installation
+    
+    ### Using Go
+    ```bash
+    go install github.com/muratmirgun/socketeer@{{ .Tag }}
+    ```
+    
+    ### Using Homebrew (macOS/Linux)
+    ```bash
+    brew tap muratmirgun/socketeer
+    brew install socketeer
+    ```
+    
+    ### Manual Installation
+    Download the appropriate binary for your platform from the assets below.
+    
+    ## What's Changed
+    
+    **Full Changelog**: https://github.com/muratmirgun/socketeer/compare/{{ .PreviousTag }}...{{ .Tag }}
+
+brews:
+  - name: socketeer
+    repository:
+      owner: muratmirgun
+      name: homebrew-socketeer
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    folder: Formula
+    homepage: https://github.com/muratmirgun/socketeer
+    description: "Modern API documentation and testing tool for REST and WebSocket APIs"
+    license: MIT
+    test: |
+      system "#{bin}/socketeer version"
+    install: |
+      bin.install "socketeer"
+
+dockers:
+  - image_templates:
+      - "ghcr.io/muratmirgun/socketeer:{{ .Version }}"
+      - "ghcr.io/muratmirgun/socketeer:{{ .Major }}"
+      - "ghcr.io/muratmirgun/socketeer:{{ .Major }}.{{ .Minor }}"
+      - "ghcr.io/muratmirgun/socketeer:latest"
+    dockerfile: Dockerfile
+    build_flag_templates:
+      - "--pull"
+      - "--label=org.opencontainers.image.created={{.Date}}"
+      - "--label=org.opencontainers.image.title={{.ProjectName}}"
+      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
+      - "--label=org.opencontainers.image.version={{.Version}}"
+      - "--platform=linux/amd64"
+
+nfpms:
+  - id: socketeer-packages
+    package_name: socketeer
+    vendor: Murat Mirgun
+    homepage: https://github.com/muratmirgun/socketeer
+    maintainer: Murat Mirgun <muratmirgun@users.noreply.github.com>
+    description: Modern API documentation and testing tool for REST and WebSocket APIs
+    license: MIT
+    formats:
+      - deb
+      - rpm
+      - apk
+    bindir: /usr/bin
+    contents:
+      - src: ./README.md
+        dst: /usr/share/doc/socketeer/README.md
+      - src: ./LICENSE
+        dst: /usr/share/doc/socketeer/LICENSE
+
+announce:
+  skip: '{{gt .Patch 0}}' 
