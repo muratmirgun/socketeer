@@ -146,9 +146,9 @@ func outputJSON(errors []validator.ValidationError, errorCount, warningCount, in
 		return fmt.Errorf("failed to encode JSON output: %w", err)
 	}
 
-	// Exit with error code if validation failed
+	// Return error if validation failed
 	if errorCount > 0 {
-		os.Exit(1)
+		return fmt.Errorf("validation failed with %d error(s)", errorCount)
 	}
 
 	return nil
@@ -196,10 +196,10 @@ func outputHuman(errors []validator.ValidationError, errorCount, warningCount, i
 		fmt.Printf("   Info:     %d\n", infoCount)
 	}
 
-	// Exit with error code if validation failed
+	// Return error if validation failed
 	if errorCount > 0 {
 		fmt.Println("\n❌ Validation failed")
-		os.Exit(1)
+		return fmt.Errorf("validation failed with %d error(s)", errorCount)
 	} else if warningCount > 0 {
 		fmt.Println("\n⚠️  Validation passed with warnings")
 	} else {
