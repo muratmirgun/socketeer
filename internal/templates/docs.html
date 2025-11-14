@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Socketeer - API Documentation</title>
+    <link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body>
+    <!-- Theme Toggle -->
+    <button 
+        class="theme-toggle" 
+        id="theme-toggle" 
+        title="Toggle theme" 
+        aria-label="Toggle theme"
+        role="button"
+        tabindex="0"
+    >
+        <span id="theme-icon" aria-hidden="true">🌙</span>
+    </button>
+
+    <!-- Main Layout -->
+    <div class="layout">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <h2 class="sidebar-title">API Documentation</h2>
+                <button class="sidebar-close" id="sidebar-close">✕</button>
+            </div>
+            
+            <!-- Search -->
+            <div class="sidebar-search">
+                <input 
+                    type="text" 
+                    id="search-input" 
+                    class="search-input" 
+                    placeholder="Search endpoints..."
+                    autocomplete="off"
+                />
+            </div>
+
+            <!-- Navigation Tree -->
+            <nav class="sidebar-nav" id="sidebar-nav">
+                <div class="nav-loading">Loading...</div>
+            </nav>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Header -->
+            <header class="content-header">
+                <button class="sidebar-toggle" id="sidebar-toggle">☰</button>
+                <div class="header-info" id="header-info">
+                    <div class="loading">Loading API documentation...</div>
+                </div>
+            </header>
+
+            <!-- Content Area -->
+            <div class="content-body" id="content-body">
+                <div class="loading-container">
+                    <div class="loading">Loading...</div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Scripts -->
+    <script src="/static/js/theme.js"></script>
+    <script src="/static/js/navigation.js"></script>
+    <script src="/static/js/search.js"></script>
+    <script src="/static/js/rest-docs.js"></script>
+    <script src="/static/js/rest-playground.js"></script>
+    <script src="/static/js/websocket-docs.js"></script>
+    <script src="/static/js/websocket-playground.js"></script>
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

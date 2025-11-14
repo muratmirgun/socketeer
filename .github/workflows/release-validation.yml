@@ -1,0 +1,87 @@
+name: Release Validation
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  validate:
+    name: Validate Release
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Download release binary
+        uses: robinraju/release-downloader@v1.11
+        with:
+          tag: ${{ github.event.release.tag_name }}
+          fileName: 'socketeer_*_${{ matrix.os == ''ubuntu-latest'' && ''Linux'' || matrix.os == ''macos-latest'' && ''Darwin'' || ''Windows'' }}_*.tar.gz'
+          out-file-path: 'downloads'
+          extract: true
+
+      - name: Test binary (Unix)
+        if: matrix.os != 'windows-latest'
+        run: |
+          chmod +x downloads/socketeer
+          ./downloads/socketeer version
+          ./downloads/socketeer --help
+
+      - name: Test binary (Windows)
+        if: matrix.os == 'windows-latest'
+        run: |
+          downloads\socketeer.exe version
+          downloads\socketeer.exe --help
+
+      - name: Report validation result
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const status = '${{ job.status }}';
+            const os = '${{ matrix.os }}';
+            const tag = '${{ github.event.release.tag_name }}';
+            
+            const emoji = status === 'success' ? '✅' : '❌';
+            const comment = `${emoji} Release validation for ${tag} on ${os}: ${status}`;
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: comment
+            });
+
+  docker-validate:
+    name: Validate Docker Image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pull Docker image
+        run: docker pull ghcr.io/${{ github.repository }}:${{ github.event.release.tag_name }}
+
+      - name: Test Docker image
+        run: |
+          docker run --rm ghcr.io/${{ github.repository }}:${{ github.event.release.tag_name }} version
+          docker run --rm ghcr.io/${{ github.repository }}:${{ github.event.release.tag_name }} --help
+
+      - name: Report Docker validation
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const status = '${{ job.status }}';
+            const tag = '${{ github.event.release.tag_name }}';
+            
+            const emoji = status === 'success' ? '✅' : '❌';
+            const comment = `${emoji} Docker image validation for ${tag}: ${status}`;
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: comment
+            });
